@@ -14,7 +14,13 @@ cd "$ROOT/Builds"
 (cd "$OUT" && shasum -a 256 * > SHA256SUMS.txt)
 # Include offline Mac and Windows installers alongside the portable archives.
 python3 "$ROOT/Tools/installers/package.py" "$TAG" --release-dir "$OUT" --output "$OUT"
-(cd "$OUT" && files=(); for file in *; do [[ "$file" != SHA256SUMS.txt ]] && files+=("$file"); done; shasum -a 256 "${files[@]}" > SHA256SUMS.txt)
+# The packager already computed the digests of its four downloads. Include
+# those and the checksum list itself without rereading the large payloads.
+(
+  cd "$OUT"
+  cat INSTALLER-SHA256SUMS.txt >> SHA256SUMS.txt
+  shasum -a 256 INSTALLER-SHA256SUMS.txt >> SHA256SUMS.txt
+)
 ls -lh "$OUT"
 [[ "${INK_NO_PUBLISH:-}" == 1 ]] && exit 0
 NOTES="$ROOT/Docs/RELEASE_NOTES.md"
