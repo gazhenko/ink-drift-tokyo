@@ -43,7 +43,8 @@ def verify_archive(archive, checksums):
             matches.append(match[1].lower())
     if len(matches) != 1:
         raise ValueError(f"Expected exactly one checksum for {archive.name}")
-    if sha256(archive) != matches[0]:
+    digest = sha256(archive)
+    if digest != matches[0]:
         raise ValueError(f"Checksum mismatch: {archive}")
     # Check paths before either extractor gets the archive.
     with zipfile.ZipFile(archive) as source:
@@ -52,6 +53,7 @@ def verify_archive(archive, checksums):
             if path.is_absolute() or ".." in path.parts or ":" in item.filename:
                 raise ValueError(f"Unsafe archive path: {item.filename}")
     print(f"Verified {archive.name}", flush=True)
+    return digest
 
 
 def instructions(game, version):
@@ -224,23 +226,27 @@ def main():
         for platform in platforms:
             suffix = "macOS-universal.zip" if platform == "mac" else "Windows-x64.zip"
             archive = release / f"{game['prefix']}-{args.version}-{suffix}"
-            verify_archive(archive, release / game["checksums"])
-            manifest["sources"].append({"file": archive.name, "sha256": sha256(archive)})
+            digest = verify_archive(archive, release / game["checksums"])
+            manifest["sources"].append({"file": archive.name, "sha256": digest})
             name = f"{game['prefix']}-{args.version}-" + (
                 "macOS-universal.dmg" if platform == "mac" else "Windows-x64-Setup.exe")
             artifact = work / name
-            if platform == "mac":
-                build_mac(game, archive, work, artifact, guide)
-            else:
-                build_windows(game, args.version, archive, work, artifact, guide)
+            # Remove extracted game files before unpacking the next platform.
+            with tempfile.TemporaryDirectory(dir=work) as staging:
+                if platform == "mac":
+                    build_mac(game, archive, Path(staging), artifact, guide)
+                else:
+                    build_windows(game, args.version, archive, Path(staging), artifact, guide)
             manifest["artifacts"].append({"file": name, "bytes": artifact.stat().st_size,
                                           "sha256": sha256(artifact)})
         (work / "START-HERE.txt").write_text(guide, encoding="utf-8")
         (work / "installer-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        names = [item["file"] for item in manifest["artifacts"]] + ["START-HERE.txt", "installer-manifest.json"]
+        sums = {item["file"]: item["sha256"] for item in manifest["artifacts"]}
+        for name in ("START-HERE.txt", "installer-manifest.json"):
+            sums[name] = sha256(work / name)
         (work / "INSTALLER-SHA256SUMS.txt").write_text("".join(
-            f"{sha256(work / name)}  {name}\n" for name in names))
-        for name in names + ["INSTALLER-SHA256SUMS.txt"]:
+            f"{digest}  {name}\n" for name, digest in sums.items()))
+        for name in [*sums, "INSTALLER-SHA256SUMS.txt"]:
             (work / name).replace(output / name)
     print(f"Installers ready: {output}", flush=True)
 
